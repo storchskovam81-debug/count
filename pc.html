@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Когда заполнится: ПК</title>
+<style>
+:root{color-scheme:dark}body{font:16px/1.4 system-ui,sans-serif;max-width:60rem;margin:auto;padding:12px}
+button{font:inherit;padding:10px 20px;margin-right:8px}
+#wrap{position:relative;margin:12px 0;cursor:crosshair;user-select:none}video{width:100%;display:block;pointer-events:none}
+#sel{position:absolute;border:2px solid #3f6;pointer-events:none;display:none}
+#panel{padding:10px}#res{font-size:1.8rem;font-weight:700}canvas{max-width:100%}
+</style>
+<p>1. «Выбрать окно» → окно игры. 2. Мышкой обведи только строку с числами (например 89.35B / 100B). 3. «Поверх окон».</p>
+<button id="pick">Выбрать окно</button><button id="pip" disabled>Поверх окон</button>
+<div id="home"><div id="panel"><div id="res" role="status"></div><div id="info"></div></div></div>
+<div id="wrap"><video id="v" playsinline muted></video><div id="sel"></div></div>
+<p>Что видит распознавалка:</p><canvas id="c" width="1" height="1"></canvas>
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
+<script>
+const $=id=>document.getElementById(id),v=$('v'),c=$('c'),res=$('res'),info=$('info'),panel=$('panel'),sel=$('sel'),wrap=$('wrap');
+const mult={'':1,K:1e3,M:1e6,B:1e9,T:1e12};
+let area=null,start=null,pts=[],worker,run=0;
+const med=a=>[...a].sort((x,y)=>x-y)[a.length>>1];
+const dur=s=>{if(s<60)return Math.ceil(s)+' сек';const m=Math.round(s/60);return(m>=60?Math.floor(m/60)+' ч ':'')+m%60+' мин'};
+// таймер в воркере, чтобы браузер не тормозил скрытую вкладку
+const tick=new Worker(URL.createObjectURL(new Blob(['onmessage=()=>setTimeout(()=>postMessage(0),700)'])));
+const wait=()=>new Promise(ok=>{tick.addEventListener('message',ok,{once:true});tick.postMessage(0)});
+
+const pos=e=>{const r=wrap.getBoundingClientRect(),f=(x,m)=>Math.max(0,Math.min(1,x/m));return[f(e.clientX-r.left,r.width),f(e.clientY-r.top,r.height)]};
+function draw(a){Object.assign(sel.style,{display:'block',left:a.x*100+'%',top:a.y*100+'%',width:a.w*100+'%',height:a.h*100+'%'})}
+const rect=(a,b)=>({x:Math.min(a[0],b[0]),y:Math.min(a[1],b[1]),w:Math.abs(a[0]-b[0]),h:Math.abs(a[1]-b[1])});
+wrap.onpointerdown=e=>{if(!v.srcObject)return;start=pos(e);wrap.setPointerCapture(e.pointerId)};
+wrap.onpointermove=e=>{if(start)draw(rect(start,pos(e)))};
+wrap.onpointerup=e=>{
+  if(!start)return;const a=rect(start,pos(e));start=null;
+  if(a.w*v.videoWidth<30||a.h*v.videoHeight<8)return;
+  area=a;draw(a);pts=[];res.textContent='Замеряю…';loop(++run);
+};
+
+function grab(){
+  const x=area.x*v.videoWidth,y=area.y*v.videoHeight,w=area.w*v.videoWidth,h=area.h*v.videoHeight,k=80/h;
+  c.width=Math.round(w*k)+40;c.height=120;
+  const g=c.getContext('2d',{willReadFrequently:true});
+  g.fillStyle='#fff';g.fillRect(0,0,c.width,c.height);g.drawImage(v,x,y,w,h,20,20,c.width-40,80);
+  const d=g.getImageData(0,0,c.width,c.height),p=d.data;
+  for(let i=0;i<p.length;i+=4){const l=.3*p[i]+.59*p[i+1]+.11*p[i+2]<130?0:255;p[i]=p[i+1]=p[i+2]=l}
+  g.putImageData(d,0,0);
+}
+function calc(goal){
+  const m=med(pts.map(p=>p.v)),good=pts.filter(p=>Math.abs(p.v-m)<goal*.02);
+  if(good.length<5||good.at(-1).t-good[0].t<8)return;
+  const s=[];
+  for(let i=0;i<good.length;i++)for(let j=i+1;j<good.length;j++)
+    if(good[j].t-good[i].t>4)s.push((good[j].v-good[i].v)/(good[j].t-good[i].t));
+  const rate=s.length?med(s):0,left=(goal-good.at(-1).v)/rate;
+  res.textContent=rate>0&&left<2592000?'≈ '+dur(left):'Пока не растёт';
+}
+async function loop(id){
+  try{
+    worker??=(async()=>{const w=await Tesseract.createWorker('eng');await w.setParameters({tessedit_char_whitelist:'0123456789./KMBT',tessedit_pageseg_mode:'7'});return w})();
+    const w=await worker;
+    while(id===run){
+      grab();
+      const t=performance.now()/1000;
+      const text=(await w.recognize(c)).data.text.replace(/\s/g,'').replace(/,/g,'.');
+      if(id!==run)break;
+      const r=text.match(/(\d+(?:\.\d+)?)([KMBT]?)\/(\d+(?:\.\d+)?)([KMBT]?)/);
+      let ok=false;
+      if(r){
+        let n=r[1],u=r[2];
+        if(!u&&/[83]$/.test(n)&&n.replace('.','').length>4){n=n.slice(0,-1);u='B'}
+        const cur=n*mult[u],goal=r[3]*mult[r[4]];
+        if(u&&r[4]&&cur<=goal){ok=true;pts.push({t,v:cur});pts=pts.filter(p=>t-p.t<120);info.textContent='Прочитал: '+r[0];calc(goal)}
+      }
+      if(!ok)info.textContent='Не читаю, обведи заново.';
+      await wait();
+    }
+  }catch(e){worker=undefined;res.textContent='Распознавалка не запустилась, проверь интернет.'}
+}
+function stop(){run++;area=null;v.srcObject=null;sel.style.display='none';res.textContent='Захват остановлен';$('pip').disabled=true}
+$('pick').onclick=async()=>{
+  try{
+    const s=await navigator.mediaDevices.getDisplayMedia({video:true});
+    v.srcObject?.getTracks().forEach(t=>t.stop());
+    run++;area=null;sel.style.display='none';
+    v.srcObject=s;await v.play();
+    s.getVideoTracks()[0].onended=stop;
+    res.textContent='Обведи строку с числами';info.textContent='';
+    $('pip').disabled=!window.documentPictureInPicture;
+    if(!window.documentPictureInPicture)info.textContent='Окошко поверх других работает только в Chrome и Edge.';
+  }catch(e){res.textContent='Окно не выбрано'}
+};
+$('pip').onclick=async()=>{
+  const w=await documentPictureInPicture.requestWindow({width:280,height:110});
+  w.document.body.style.cssText='margin:0;background:#111;color:#eee;font:14px system-ui';
+  res.style.cssText='font-size:28px;font-weight:700';panel.style.padding='10px';
+  w.document.body.append(panel);
+  w.addEventListener('pagehide',()=>$('home').append(panel));
+};
+</script>
