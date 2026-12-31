@@ -38,7 +38,7 @@ function calc(goal){
   for(let i=0;i<good.length;i++)for(let j=i+1;j<good.length;j++)
     if(good[j].t-good[i].t>4)s.push((good[j].v-good[i].v)/(good[j].t-good[i].t));
   const rate=s.length?med(s):0;
-  $('res').textContent=rate>0?'≈ '+dur((goal-good.at(-1).v)/rate):'Пока не растёт';
+  $('res').textContent=rate>0&&(goal-good.at(-1).v)/rate<2592000?'≈ '+dur((goal-good.at(-1).v)/rate):'Пока не растёт';
 }
 async function loop(){
   while(run){
@@ -48,8 +48,11 @@ async function loop(){
     if(!run)break;
     const r=text.match(/(\d+(?:\.\d+)?)([KMBT]?)\/(\d+(?:\.\d+)?)([KMBT]?)/);
     if(r){
-      const cur=r[1]*mult[r[2]],goal=r[3]*mult[r[4]];
-      if(cur<=goal){pts.push({t,v:cur});pts=pts.slice(-120);$('info').textContent=`Прочитал: ${r[0]} · замеров: ${pts.length}`;calc(goal)}
+      let n=r[1],u=r[2];
+      // буква B часто читается как лишняя 8 или 3
+      if(!u&&/[83]$/.test(n)&&n.replace('.','').length>4){n=n.slice(0,-1);u='B'}
+      const cur=n*mult[u],goal=r[3]*mult[r[4]];
+      if(u&&r[4]&&cur<=goal){pts.push({t,v:cur});pts=pts.slice(-120);$('info').textContent=`Прочитал: ${r[0]} · замеров: ${pts.length}`;calc(goal)}
     }else $('info').textContent='Не читаю: подвинь полоску в рамку.';
     await new Promise(ok=>setTimeout(ok,500));
   }
