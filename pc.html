@@ -95,8 +95,8 @@ $('pick').onclick=async()=>{
 $('pip').onclick=async()=>{
   const w=await documentPictureInPicture.requestWindow({width:280,height:110});
   w.document.body.style.cssText='margin:0;background:#111;color:#eee;font:14px system-ui';
-  res.style.cssText='font-size:28px;font-weight:700';panel.style.padding='10px';
-  w.document.body.append(panel);
-  w.addEventListener('pagehide',()=>$('home').append(panel));
+  res.style.cssText='font:700 32px system-ui;text-align:center;line-height:100vh;white-space:nowrap';
+  w.document.body.append(res);
+  w.addEventListener('pagehide',()=>{res.style.cssText='';panel.prepend(res)});
 };
 </script>
