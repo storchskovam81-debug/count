@@ -18,7 +18,7 @@ button{font:inherit;padding:10px 20px;margin-right:8px}
 <script>
 const $=id=>document.getElementById(id),v=$('v'),c=$('c'),res=$('res'),info=$('info'),panel=$('panel'),sel=$('sel'),wrap=$('wrap');
 const mult={'':1,K:1e3,M:1e6,B:1e9,T:1e12};
-let area=null,start=null,pts=[],worker,run=0;
+let area=null,start=null,pts=[],worker,run=0,best=130;
 const med=a=>[...a].sort((x,y)=>x-y)[a.length>>1];
 const dur=s=>{if(s<60)return Math.ceil(s)+' сек';const m=Math.round(s/60);return(m>=60?Math.floor(m/60)+' ч ':'')+m%60+' мин'};
 // таймер в воркере, чтобы браузер не тормозил скрытую вкладку
@@ -36,13 +36,13 @@ wrap.onpointerup=e=>{
   area=a;draw(a);pts=[];res.textContent='Замеряю…';loop(++run);
 };
 
-function grab(){
+function grab(th){
   const x=area.x*v.videoWidth,y=area.y*v.videoHeight,w=area.w*v.videoWidth,h=area.h*v.videoHeight,k=80/h;
   c.width=Math.round(w*k)+40;c.height=120;
   const g=c.getContext('2d',{willReadFrequently:true});
   g.fillStyle='#fff';g.fillRect(0,0,c.width,c.height);g.drawImage(v,x,y,w,h,20,20,c.width-40,80);
   const d=g.getImageData(0,0,c.width,c.height),p=d.data;
-  for(let i=0;i<p.length;i+=4){const l=.3*p[i]+.59*p[i+1]+.11*p[i+2]<130?0:255;p[i]=p[i+1]=p[i+2]=l}
+  for(let i=0;i<p.length;i+=4){const l=.3*p[i]+.59*p[i+1]+.11*p[i+2]<th?0:255;p[i]=p[i+1]=p[i+2]=l}
   g.putImageData(d,0,0);
 }
 function calc(goal){
@@ -59,19 +59,22 @@ async function loop(id){
     worker??=(async()=>{const w=await Tesseract.createWorker('eng');await w.setParameters({tessedit_char_whitelist:'0123456789./KMBT',tessedit_pageseg_mode:'7'});return w})();
     const w=await worker;
     while(id===run){
-      grab();
       const t=performance.now()/1000;
-      const text=(await w.recognize(c)).data.text.replace(/\s/g,'').replace(/,/g,'.');
-      if(id!==run)break;
-      const r=text.match(/(\d+(?:\.\d+)?)([KMBT]?)\/(\d+(?:\.\d+)?)([KMBT]?)/);
-      let ok=false;
+      let r=null;
+      // пробуем несколько порогов, первым тот, что сработал в прошлый раз
+      for(const th of [best,...[130,100,160,75].filter(x=>x!==best)]){
+        grab(th);
+        const text=(await w.recognize(c)).data.text.replace(/\s/g,'').replace(/,/g,'.');
+        if(id!==run)return;
+        r=text.match(/(\d+(?:\.\d+)?)([KMBT]?)\/(\d+(?:\.\d+)?)([KMBT]?)/);
+        if(r){best=th;break}
+      }
       if(r){
         let n=r[1],u=r[2];
         if(!u&&/[83]$/.test(n)&&n.replace('.','').length>4){n=n.slice(0,-1);u='B'}
         const cur=n*mult[u],goal=r[3]*mult[r[4]];
-        if(u&&r[4]&&cur<=goal){ok=true;pts.push({t,v:cur});pts=pts.filter(p=>t-p.t<120);info.textContent='Прочитал: '+r[0];calc(goal)}
+        if(u&&r[4]&&cur<=goal){pts.push({t,v:cur});pts=pts.filter(p=>t-p.t<120);info.textContent='Прочитал: '+r[0];calc(goal)}
       }
-      if(!ok)info.textContent='Не читаю, обведи заново.';
       await wait();
     }
   }catch(e){worker=undefined;res.textContent='Распознавалка не запустилась, проверь интернет.'}
