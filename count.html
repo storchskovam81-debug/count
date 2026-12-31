@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Когда заполнится</title>
+<style>
+:root{color-scheme:light dark}body{font:16px/1.4 system-ui,sans-serif;max-width:32rem;margin:auto;padding:12px}
+#cam{position:relative}video{width:100%;display:block}
+#box{position:absolute;left:5%;width:90%;top:40%;aspect-ratio:5/1.4;border:3px solid #3f6;border-radius:99px;box-sizing:border-box}
+button{font:inherit;width:100%;padding:14px;margin:8px 0}canvas{width:100%}#res{font-size:1.8rem;font-weight:700}
+</style>
+<p>Наведи нужную полоску ровно в зелёную рамку и держи телефон неподвижно.</p>
+<div id="cam"><video id="v" playsinline muted></video><div id="box"></div></div>
+<button id="btn">Старт</button>
+<div id="res" role="status"></div><p id="info"></p>
+<p>Что видит распознавалка:</p><canvas id="c" width="700" height="100"></canvas>
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
+<script>
+const $=id=>document.getElementById(id),v=$('v'),c=$('c');
+let run=false,worker,pts=[];
+const mult={'':1,K:1e3,M:1e6,B:1e9,T:1e12};
+const med=a=>[...a].sort((x,y)=>x-y)[a.length>>1];
+const dur=s=>{if(s<60)return Math.ceil(s)+' сек';const m=Math.round(s/60);return(m>=60?Math.floor(m/60)+' ч ':'')+m%60+' мин'};
+
+function grab(){
+  const b=$('box'),k=v.videoWidth/v.clientWidth;
+  const x=b.offsetLeft*k,w=b.offsetWidth*k,y=(b.offsetTop+b.offsetHeight*.5)*k,h=b.offsetHeight*.48*k;
+  c.height=Math.round(700*h/w);
+  const g=c.getContext('2d',{willReadFrequently:true});
+  g.filter='blur(1.5px)';g.drawImage(v,x,y,w,h,0,0,c.width,c.height);g.filter='none';
+  const d=g.getImageData(0,0,c.width,c.height),p=d.data;
+  for(let i=0;i<p.length;i+=4){const l=.3*p[i]+.59*p[i+1]+.11*p[i+2]<130?0:255;p[i]=p[i+1]=p[i+2]=l}
+  g.putImageData(d,0,0);
+}
+function calc(goal){
+  const m=med(pts.map(p=>p.v)),good=pts.filter(p=>Math.abs(p.v-m)<goal*.02);
+  if(good.length<5||good.at(-1).t-good[0].t<8)return $('res').textContent='Замеряю…';
+  const s=[];
+  for(let i=0;i<good.length;i++)for(let j=i+1;j<good.length;j++)
+    if(good[j].t-good[i].t>4)s.push((good[j].v-good[i].v)/(good[j].t-good[i].t));
+  const rate=s.length?med(s):0;
+  $('res').textContent=rate>0?'≈ '+dur((goal-good.at(-1).v)/rate):'Пока не растёт';
+}
+async function loop(){
+  while(run){
+    grab();
+    const t=performance.now()/1000;
+    const text=(await worker.recognize(c)).data.text.replace(/\s/g,'').replace(/,/g,'.');
+    if(!run)break;
+    const r=text.match(/(\d+(?:\.\d+)?)([KMBT]?)\/(\d+(?:\.\d+)?)([KMBT]?)/);
+    if(r){
+      const cur=r[1]*mult[r[2]],goal=r[3]*mult[r[4]];
+      if(cur<=goal){pts.push({t,v:cur});pts=pts.slice(-120);$('info').textContent=`Прочитал: ${r[0]} · замеров: ${pts.length}`;calc(goal)}
+    }else $('info').textContent='Не читаю: подвинь полоску в рамку.';
+    await new Promise(ok=>setTimeout(ok,500));
+  }
+}
+$('btn').onclick=async()=>{
+  if(run){run=false;$('btn').textContent='Старт';return}
+  $('btn').disabled=true;$('res').textContent='Запускаю…';
+  try{
+    if(!v.srcObject){v.srcObject=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment',width:{ideal:1920},height:{ideal:1080}}})}
+    await v.play();
+    if(!worker){
+      worker=await Tesseract.createWorker('eng');
+      await worker.setParameters({tessedit_char_whitelist:'0123456789./KMBT',tessedit_pageseg_mode:'7'});
+    }
+    pts=[];run=true;$('btn').textContent='Стоп';$('res').textContent='Замеряю…';loop();
+  }catch(e){$('res').textContent='Не запустилось: нужен доступ к камере и интернет.'}
+  $('btn').disabled=false;
+};
+</script>
