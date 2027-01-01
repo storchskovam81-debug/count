@@ -17,7 +17,10 @@ button{font:inherit;padding:10px 20px;margin-right:8px}
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
 <script>
 const $=id=>document.getElementById(id),v=$('v'),c=$('c'),res=$('res'),info=$('info'),panel=$('panel'),sel=$('sel'),wrap=$('wrap');
-const mult={'':1,K:1e3,M:1e6,B:1e9,T:1e12};
+const names='K M B T Qa Qi Sx Sp Oc No Dc Ud Dd Td Qad Qid Sxd Spd Ocd Nod Vg'.split(' ');
+const mult={'':1};names.forEach((s,i)=>mult[s]=10**(3*(i+1)));
+const suf=[...names].sort((a,b)=>b.length-a.length).join('|');
+const reading=new RegExp(`(\\d+(?:\\.\\d+)?)(${suf})?\\/(\\d+(?:\\.\\d+)?)(${suf})?`);
 let area=null,start=null,pts=[],worker,run=0,best=130;
 const med=a=>[...a].sort((x,y)=>x-y)[a.length>>1];
 const dur=s=>{if(s<60)return Math.ceil(s)+' сек';const m=Math.round(s/60);return(m>=60?Math.floor(m/60)+' ч ':'')+m%60+' мин'};
@@ -56,7 +59,7 @@ function calc(goal){
 }
 async function loop(id){
   try{
-    worker??=(async()=>{const w=await Tesseract.createWorker('eng');await w.setParameters({tessedit_char_whitelist:'0123456789./KMBT',tessedit_pageseg_mode:'7'});return w})();
+    worker??=(async()=>{const w=await Tesseract.createWorker('eng');await w.setParameters({tessedit_char_whitelist:'0123456789./KMBTQaiSxpOcNoDdUVg',tessedit_pageseg_mode:'7'});return w})();
     const w=await worker;
     while(id===run){
       const t=performance.now()/1000;
@@ -66,11 +69,11 @@ async function loop(id){
         grab(th);
         const text=(await w.recognize(c)).data.text.replace(/\s/g,'').replace(/,/g,'.');
         if(id!==run)return;
-        r=text.match(/(\d+(?:\.\d+)?)([KMBT]?)\/(\d+(?:\.\d+)?)([KMBT]?)/);
+        r=text.replace(/\d[\d.Oo]*?(?=Oc|[^\d.Oo]|$)/g,m=>m.replace(/[Oo]/g,'0')).match(reading);
         if(r){best=th;break}
       }
       if(r){
-        let n=r[1],u=r[2];
+        let n=r[1],u=r[2]||'';
         if(!u&&/[83]$/.test(n)&&n.replace('.','').length>4){n=n.slice(0,-1);u='B'}
         const cur=n*mult[u],goal=r[3]*mult[r[4]];
         if(u&&r[4]&&cur<=goal){pts.push({t,v:cur});pts=pts.filter(p=>t-p.t<120);info.textContent='Прочитал: '+r[0];calc(goal)}
